@@ -30,9 +30,13 @@ The platform uses a shared backend to manage video content across its web and mo
 - **Responsive Web Experience:** Access MindFeed through a browser.
 ## Screenshots
 
-### MindFeed Landing Page
+### 1. MindFeed Landing Page
 
 ![MindFeed Landing Page](screenshots/mindfeed-landing.png)
+
+### 2. Interest Selection
+
+![MindFeed Interest Selection](screenshots/mindfeed-interests.png)
 ## Product Experience
 
 1. Visit MindFeed.
