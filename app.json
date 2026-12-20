@@ -1,3 +1,4 @@
+
 {
   "expo": {
     "name": "MindFeed",
@@ -7,9 +8,11 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.anishk005.mindfeed"
     },
     "android": {
+      "package": "com.anishk005.mindfeed",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -20,6 +23,11 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "766fa875-f3f7-446a-b3ea-548ed0339b0a"
+      }
     }
   }
 }

@@ -1,5 +1,4 @@
-
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -17,6 +16,7 @@ import {
   Platform,
 } from 'react-native';
 import { WebView } from 'react-native-webview';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { database } from './services/database';
 import type { User } from '@supabase/supabase-js';
 
@@ -24,6 +24,10 @@ const { height, width } = Dimensions.get('window');
 
 type Tab = 'home' | 'saved' | 'interests' | 'account';
 type AuthMode = 'login' | 'signup';
+type OnboardingStage = 'loading' | 'welcome' | 'interests' | 'app';
+
+const ONBOARDING_KEY = 'mindfeed_onboarding_completed';
+const GUEST_INTERESTS_KEY = 'mindfeed_guest_interests';
 
 type Video = {
   id: string;
@@ -50,6 +54,7 @@ const categories = [
 export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('home');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [onboardingStage, setOnboardingStage] = useState<OnboardingStage>('loading');
 
   const [videos, setVideos] = useState<Video[]>([]);
   const [savedVideos, setSavedVideos] = useState<string[]>([]);
@@ -69,6 +74,58 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
+
+  // Restore the first-launch flow and locally saved guest interests.
+  useEffect(() => {
+    let isActive = true;
+
+    const restoreAppState = async () => {
+      try {
+        const [completed, guestInterests] = await Promise.all([
+          AsyncStorage.getItem(ONBOARDING_KEY),
+          AsyncStorage.getItem(GUEST_INTERESTS_KEY),
+        ]);
+
+        if (!isActive) return;
+
+        if (guestInterests) {
+          const parsedInterests = JSON.parse(guestInterests);
+          if (Array.isArray(parsedInterests)) {
+            setSelectedInterests(parsedInterests);
+          }
+        }
+
+        setOnboardingStage(completed === 'true' ? 'app' : 'welcome');
+      } catch (error) {
+        console.error('Error restoring MindFeed preferences:', error);
+        if (isActive) setOnboardingStage('welcome');
+      }
+    };
+
+    restoreAppState();
+
+    return () => {
+      isActive = false;
+    };
+  }, []);
+
+  const finishOnboarding = async () => {
+    try {
+      await Promise.all([
+        AsyncStorage.setItem(ONBOARDING_KEY, 'true'),
+        AsyncStorage.setItem(
+          GUEST_INTERESTS_KEY,
+          JSON.stringify(selectedInterests)
+        ),
+      ]);
+      setOnboardingStage('app');
+      setActiveTab('home');
+    } catch (error) {
+      console.error('Could not save onboarding status:', error);
+      setOnboardingStage('app');
+      setActiveTab('home');
+    }
+  };
 
   // Check existing login session and listen for authentication changes.
   useEffect(() => {
@@ -173,6 +230,128 @@ export default function App() {
     };
   }, []);
 
+  // Load saved videos from Supabase for the signed-in user.
+  // Guest users have a temporary saved list in app memory.
+  useEffect(() => {
+    let isActive = true;
+
+    const loadSavedVideos = async () => {
+      if (!user) {
+        setSavedVideos([]);
+        return;
+      }
+
+      const { data, error } = await database
+        .from('saved_videos')
+        .select('video_id')
+        .eq('user_id', user.id);
+
+      if (error) {
+        console.error('Error loading saved videos:', error.message);
+        return;
+      }
+
+      if (isActive) {
+        setSavedVideos((data ?? []).map((item) => item.video_id));
+      }
+    };
+
+    loadSavedVideos();
+
+    return () => {
+      isActive = false;
+    };
+  }, [user]);
+
+  // Load cloud interests for signed-in users; guests use device storage.
+  useEffect(() => {
+    let isActive = true;
+
+    const loadUserInterests = async () => {
+      if (!user) {
+        try {
+          const stored = await AsyncStorage.getItem(GUEST_INTERESTS_KEY);
+          const parsed = stored ? JSON.parse(stored) : [];
+          if (isActive && Array.isArray(parsed)) {
+            setSelectedInterests(parsed);
+          }
+        } catch (error) {
+          console.error('Error loading guest interests:', error);
+        }
+        return;
+      }
+
+      const { data, error } = await database
+        .from('user_interests')
+        .select('category')
+        .eq('user_id', user.id);
+
+      if (error) {
+        console.error('Error loading interests:', error.message);
+        return;
+      }
+
+      if (!isActive) return;
+
+      const cloudInterests = (data ?? []).map((item) => item.category);
+
+      // If this account has no saved interests yet, carry over this device's guest choices.
+      if (cloudInterests.length === 0) {
+        try {
+          const stored = await AsyncStorage.getItem(GUEST_INTERESTS_KEY);
+          const guestInterests = stored ? JSON.parse(stored) : [];
+          if (Array.isArray(guestInterests) && guestInterests.length > 0) {
+            const rows = guestInterests.map((category: string) => ({
+              user_id: user.id,
+              category,
+            }));
+            const { error: insertError } = await database
+              .from('user_interests')
+              .insert(rows);
+            if (insertError) {
+              console.error('Error migrating guest interests:', insertError.message);
+              setSelectedInterests(guestInterests);
+              return;
+            }
+            setSelectedInterests(guestInterests);
+            return;
+          }
+        } catch (storageError) {
+          console.error('Error reading guest interests:', storageError);
+        }
+      }
+
+      setSelectedInterests(cloudInterests);
+    };
+
+    loadUserInterests();
+
+    return () => {
+      isActive = false;
+    };
+  }, [user]);
+
+  // Keep the feed strictly within selected categories.
+  // Discovery content is shown only when the user has not selected interests.
+  const personalisedVideos = useMemo(() => {
+    if (selectedInterests.length === 0) {
+      return videos;
+    }
+
+    const selectedCategories = new Set(
+      selectedInterests.map((interest) => interest.trim().toLowerCase())
+    );
+
+    return videos.filter((video) =>
+      selectedCategories.has(video.category.trim().toLowerCase())
+    );
+  }, [videos, selectedInterests]);
+
+  // Reset the feed when the user's interests change.
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [selectedInterests]);
+
   useEffect(() => {
     if (activeTab === 'home') {
       setIsPlayerPageLoading(true);
@@ -268,13 +447,52 @@ export default function App() {
     setAuthLoading(false);
   };
 
-  const toggleSave = useCallback((id: string) => {
-    setSavedVideos((previous) =>
-      previous.includes(id)
-        ? previous.filter((item) => item !== id)
-        : [...previous, id]
-    );
-  }, []);
+  // Save or remove a video.
+  // Signed-in users sync their saved videos with Supabase.
+  // Guest users keep their saved videos temporarily in app memory.
+  const toggleSave = useCallback(async (id: string) => {
+    const isAlreadySaved = savedVideos.includes(id);
+
+    if (!user) {
+      setSavedVideos((previous) =>
+        previous.includes(id)
+          ? previous.filter((item) => item !== id)
+          : [...previous, id]
+      );
+      return;
+    }
+
+    if (isAlreadySaved) {
+      const { error } = await database
+        .from('saved_videos')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('video_id', id);
+
+      if (error) {
+        console.error('Error removing saved video:', error.message);
+        return;
+      }
+
+      setSavedVideos((previous) => previous.filter((item) => item !== id));
+    } else {
+      const { error } = await database
+        .from('saved_videos')
+        .insert({
+          user_id: user.id,
+          video_id: id,
+        });
+
+      if (error) {
+        console.error('Error saving video:', error.message);
+        return;
+      }
+
+      setSavedVideos((previous) =>
+        previous.includes(id) ? previous : [...previous, id]
+      );
+    }
+  }, [savedVideos, user]);
 
   const toggleLike = useCallback((id: string) => {
     setLikedVideos((previous) =>
@@ -284,12 +502,56 @@ export default function App() {
     );
   }, []);
 
-  const toggleInterest = (name: string) => {
-    setSelectedInterests((previous) =>
-      previous.includes(name)
-        ? previous.filter((item) => item !== name)
-        : [...previous, name]
-    );
+  // Update interests locally for guests and in Supabase for signed-in users.
+  const toggleInterest = async (name: string) => {
+    const isSelected = selectedInterests.includes(name);
+
+    const nextInterests = isSelected
+      ? selectedInterests.filter((item) => item !== name)
+      : [...selectedInterests, name];
+
+    setSelectedInterests(nextInterests);
+
+    if (!user) {
+      try {
+        await AsyncStorage.setItem(
+          GUEST_INTERESTS_KEY,
+          JSON.stringify(nextInterests)
+        );
+      } catch (error) {
+        console.error('Error saving guest interests:', error);
+      }
+      return;
+    }
+
+    if (isSelected) {
+      const { error } = await database
+        .from('user_interests')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('category', name);
+
+      if (error) {
+        console.error('Error removing interest:', error.message);
+        setSelectedInterests((previous) =>
+          previous.includes(name) ? previous : [...previous, name]
+        );
+      }
+    } else {
+      const { error } = await database
+        .from('user_interests')
+        .insert({
+          user_id: user.id,
+          category: name,
+        });
+
+      if (error) {
+        console.error('Error saving interest:', error.message);
+        setSelectedInterests((previous) =>
+          previous.filter((item) => item !== name)
+        );
+      }
+    }
   };
 
   const renderVideo = ({ item, index }: { item: Video; index: number }) => {
@@ -380,6 +642,37 @@ export default function App() {
     );
   };
 
+  const renderWelcome = () => (
+    <View style={styles.welcomeScreen}>
+      <View style={styles.welcomeGlow} />
+      <View style={styles.welcomeContent}>
+        <View style={styles.welcomeLogoMark}>
+          <Text style={styles.welcomeLogoEmoji}>✦</Text>
+        </View>
+        <Text style={styles.welcomeBrand}>MindFeed.</Text>
+        <Text style={styles.welcomeTagline}>Less scrolling. More learning.</Text>
+        <Text style={styles.welcomeDescription}>
+          Discover ideas, useful skills and fresh perspectives through
+          carefully curated short videos.
+        </Text>
+        <View style={styles.welcomeFeatures}>
+          <Text style={styles.welcomeFeature}>✦  Curated learning content</Text>
+          <Text style={styles.welcomeFeature}>✦  Topics that match your interests</Text>
+          <Text style={styles.welcomeFeature}>✦  A little knowledge, every day</Text>
+        </View>
+      </View>
+      <TouchableOpacity
+        style={styles.welcomeButton}
+        onPress={() => setOnboardingStage('interests')}
+        activeOpacity={0.85}
+      >
+        <Text style={styles.welcomeButtonText}>Get Started</Text>
+        <Text style={styles.welcomeButtonArrow}>→</Text>
+      </TouchableOpacity>
+      <Text style={styles.welcomeFooter}>YOUR DAILY DOSE OF DISCOVERY</Text>
+    </View>
+  );
+
   const renderInterests = () => (
     <ScrollView
       style={styles.page}
@@ -439,7 +732,7 @@ export default function App() {
           selectedInterests.length === 0 && styles.doneButtonDisabled,
         ]}
         disabled={selectedInterests.length === 0}
-        onPress={() => setActiveTab('home')}
+        onPress={finishOnboarding}
       >
         <Text style={styles.doneButtonText}>
           Done · {selectedInterests.length} topics
@@ -694,6 +987,34 @@ export default function App() {
     </KeyboardAvoidingView>
   );
 
+  if (onboardingStage === 'loading') {
+    return (
+      <View style={styles.onboardingLoading}>
+        <StatusBar hidden />
+        <ActivityIndicator size="large" color="#A78BFA" />
+        <Text style={styles.onboardingLoadingText}>Getting MindFeed ready...</Text>
+      </View>
+    );
+  }
+
+  if (onboardingStage === 'welcome') {
+    return (
+      <View style={styles.container}>
+        <StatusBar hidden />
+        {renderWelcome()}
+      </View>
+    );
+  }
+
+  if (onboardingStage === 'interests') {
+    return (
+      <View style={styles.container}>
+        <StatusBar hidden />
+        {renderInterests()}
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
       <StatusBar hidden />
@@ -711,16 +1032,22 @@ export default function App() {
             <Text style={styles.feedMessageTitle}>Couldn't load MindFeed</Text>
             <Text style={styles.feedMessageText}>{feedError}</Text>
           </View>
-        ) : videos.length === 0 ? (
+        ) : personalisedVideos.length === 0 ? (
           <View style={styles.feedMessage}>
-            <Text style={styles.feedMessageTitle}>Your feed is getting ready</Text>
+            <Text style={styles.feedMessageTitle}>
+              {selectedInterests.length > 0
+                ? 'Your feed is coming soon'
+                : 'Your feed is getting ready'}
+            </Text>
             <Text style={styles.feedMessageText}>
-              No published videos yet. Check back after the admin publishes a video.
+              {selectedInterests.length > 0
+                ? `We're curating ${selectedInterests.join(', ')} videos for you. Try selecting another interest in the Interests tab.`
+                : 'No published videos yet. Check back after the admin publishes a video.'}
             </Text>
           </View>
         ) : (
           <FlatList
-            data={videos}
+            data={personalisedVideos}
             renderItem={renderVideo}
             keyExtractor={(item) => item.id}
             pagingEnabled
@@ -803,6 +1130,108 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  onboardingLoading: {
+    flex: 1,
+    backgroundColor: '#080808',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  onboardingLoadingText: {
+    color: '#A1A1AA',
+    fontSize: 13,
+    marginTop: 14,
+  },
+  welcomeScreen: {
+    flex: 1,
+    backgroundColor: '#080808',
+    paddingHorizontal: 28,
+    paddingTop: 90,
+    paddingBottom: 35,
+    justifyContent: 'space-between',
+    overflow: 'hidden',
+  },
+  welcomeGlow: {
+    position: 'absolute',
+    width: 310,
+    height: 310,
+    borderRadius: 155,
+    backgroundColor: '#241344',
+    top: 80,
+    right: -130,
+    opacity: 0.75,
+  },
+  welcomeContent: {
+    marginTop: 45,
+  },
+  welcomeLogoMark: {
+    width: 62,
+    height: 62,
+    borderRadius: 20,
+    backgroundColor: '#7C3AED',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 25,
+  },
+  welcomeLogoEmoji: {
+    color: '#FFFFFF',
+    fontSize: 34,
+    fontWeight: 'bold',
+  },
+  welcomeBrand: {
+    color: '#FFFFFF',
+    fontSize: 43,
+    fontWeight: 'bold',
+    letterSpacing: -1.5,
+  },
+  welcomeTagline: {
+    color: '#C4B5FD',
+    fontSize: 19,
+    fontWeight: '700',
+    marginTop: 14,
+  },
+  welcomeDescription: {
+    color: '#B4B4BE',
+    fontSize: 15,
+    lineHeight: 24,
+    marginTop: 22,
+    maxWidth: 310,
+  },
+  welcomeFeatures: {
+    marginTop: 38,
+    gap: 18,
+  },
+  welcomeFeature: {
+    color: '#E4E4E7',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  welcomeButton: {
+    backgroundColor: '#7C3AED',
+    borderRadius: 16,
+    minHeight: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 15,
+  },
+  welcomeButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  welcomeButtonArrow: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: 'bold',
+    marginLeft: 12,
+  },
+  welcomeFooter: {
+    color: '#66616F',
+    fontSize: 9,
+    fontWeight: 'bold',
+    letterSpacing: 2,
+    textAlign: 'center',
+  },
   feedMessage: {
     flex: 1,
     backgroundColor: '#080808',
