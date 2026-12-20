@@ -13,18 +13,19 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const mindFeedDescription =
+  "MindFeed helps you discover educational short videos based on your interests. Turn everyday scrolling into an opportunity to learn new skills and ideas.";
+
 export const metadata: Metadata = {
   metadataBase: new URL("https://mindfeed-web.vercel.app"),
 
   title: "MindFeed – Less scrolling. More learning.",
 
-  description:
-    "Discover educational short videos based on your interests. Spend less time mindlessly scrolling and more time learning with MindFeed.",
+  description: mindFeedDescription,
 
   openGraph: {
     title: "MindFeed – Less scrolling. More learning.",
-    description:
-      "Turn your scrolling time into learning time with educational short videos.",
+    description: mindFeedDescription,
     url: "https://mindfeed-web.vercel.app/",
     siteName: "MindFeed",
     type: "website",
@@ -41,8 +42,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "MindFeed – Less scrolling. More learning.",
-    description:
-      "Discover educational short videos based on your interests.",
+    description: mindFeedDescription,
     images: ["/og-image.png"],
   },
 };
