@@ -423,7 +423,7 @@ export default function Home() {
       {/* Footer */}
       <footer className="border-t border-white/10 px-5 py-7">
         <div className="mx-auto flex max-w-[1400px] flex-wrap justify-between gap-4 text-xs text-zinc-500">
-          <span>© {new Date().getFullYear()} MindFeed. All rights reserved.</span>
+          <span>© 2026 MindFeed. All rights reserved.</span>
           <span className="font-medium tracking-wider">
             LESS SCROLLING. MORE LEARNING.
           </span>
