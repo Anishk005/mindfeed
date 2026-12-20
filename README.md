@@ -38,6 +38,10 @@ The platform uses a shared backend to manage video content across its web and mo
 
 ![MindFeed Interest Selection](screenshots/mindfeed-interests.png)
 
+### 3. Admin Dashboard – Video Library
+
+![MindFeed Admin Dashboard](screenshots/mindfeed-admin-dashboard.png)
+
 ## Product Experience
 
 1. Visit MindFeed.
