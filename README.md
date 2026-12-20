@@ -28,7 +28,11 @@ The platform uses a shared backend to manage video content across its web and mo
 - **Shared Backend:** Web and Android applications use the same Supabase database.
 - **Admin Dashboard:** Manage video content and publishing status.
 - **Responsive Web Experience:** Access MindFeed through a browser.
+## Screenshots
 
+### MindFeed Landing Page
+
+![MindFeed Landing Page](screenshots/mindfeed-landing.png)
 ## Product Experience
 
 1. Visit MindFeed.
