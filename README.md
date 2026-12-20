@@ -34,6 +34,10 @@ The platform uses a shared backend to manage video content across its web and mo
 
 ![MindFeed Landing Page](screenshots/mindfeed-landing.png)
 
+### 2. Interest Selection
+
+![MindFeed Interest Selection](screenshots/mindfeed-interests.png)
+
 ## Product Experience
 
 1. Visit MindFeed.
